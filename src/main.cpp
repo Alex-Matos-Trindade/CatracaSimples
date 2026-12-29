@@ -1,4 +1,4 @@
-#include <Arduino.h>
+/*#include <Arduino.h>
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 
@@ -293,4 +293,165 @@ void loop() {
   serialPC.entradaDados();
   // Lê o estado atual dos sensores
   leSensor(sensorStatus.getSensor1(), sensorStatus.getSensor2()); 
+}*/
+
+
+/*#include <Arduino.h>
+
+uint8_t buffer[128];
+uint16_t quantidade = 0;
+
+uint32_t ultimoByte = 0;
+
+void imprimirQuadro()
+{
+    if (quantidade == 0)
+        return;
+
+    Serial.print("FRAME [");
+    Serial.print(quantidade);
+    Serial.print(" bytes]: ");
+
+    for (uint16_t i = 0; i < quantidade; i++)
+    {
+        if (buffer[i] < 0x10)
+            Serial.print("0");
+
+        Serial.print(buffer[i], HEX);
+        Serial.print(" ");
+    }
+
+    Serial.println();
+
+    quantidade = 0;
+}
+
+void setup()
+{
+    Serial.begin(115200);
+
+    while (!Serial)
+    {
+        delay(100);
+    }
+
+    Serial.println("USB CDC OK");
+
+    Serial1.begin(115200, SERIAL_8N1);
+
+    Serial.println("USART1: 115200 8N1");
+    Serial.println("CAPTURA RS485 INICIADA");
+}
+
+void loop()
+{
+    while (Serial1.available() > 0)
+    {
+        uint8_t dado = Serial1.read();
+
+        if (quantidade < sizeof(buffer))
+        {
+            buffer[quantidade++] = dado;
+        }
+        else
+        {
+            imprimirQuadro();
+            buffer[quantidade++] = dado;
+        }
+
+        ultimoByte = micros();
+    }
+
+    if (quantidade > 0 &&
+        (uint32_t)(micros() - ultimoByte) >= 3000)
+    {
+        imprimirQuadro();
+    }
+}*/
+
+#include <Arduino.h>
+
+//const int PIN_RS485_DIR = PA8;
+
+const size_t TAMANHO_ID = 20;
+const unsigned long TIMEOUT_FRAME_MS = 50; // Tempo máximo para receber os 20 bytes
+
+char bufferID[TAMANHO_ID + 1]; // +1 para o terminador nulo '\0'
+size_t indice = 0;
+unsigned long ultimoByteMillis = 0;
+
+//codigo programa lion tec
+const char SENHA[] = "7";  
+//---const size_t TAMANHO_SENHA = sizeof(SENHA);
+
+void setup() {
+  // Configura pino de direção do RS-485 como recepção (se estiver ligado ao STM32)
+  //pinMode(PIN_RS485_DIR, OUTPUT);
+  //digitalWrite(PIN_RS485_DIR, LOW);
+
+  // Porta USB CDC (Monitor Serial de debug)
+  Serial.begin(115200);
+
+  while (!Serial)
+    {
+        delay(100);
+    }
+  // USART1 (PA10/PA9): Deve bater com o baudrate do Control iD (115200)
+  Serial1.begin(115200);
+
+  // USART2 (PA3/PA2): Porta serial de destino
+  Serial2.begin(9600);
+  while (!Serial2)
+    {
+        delay(100);
+    }
+
+
+  Serial.println("Sistema iniciado. Aguardando ID do Control iD na USART1...");
+}
+
+void loop() {
+  // 1. Verifica timeout: se começou a receber um pacote e parou no meio, descarta lixo
+  if (indice > 0 && (millis() - ultimoByteMillis > TIMEOUT_FRAME_MS)) {
+    indice = 0;
+  }
+
+  // 2. Lê os bytes disponíveis na USART1 (RS-485)
+  while (Serial1.available() > 0) {
+    char c = (char)Serial1.read();
+    ultimoByteMillis = millis();
+
+    // Garante que apenas dígitos ASCII ('0' a '9') entrem no buffer
+    if (c >= '0' && c <= '9') {
+      bufferID[indice++] = c;
+
+      // Quando completar os 20 bytes exatos:
+      if (indice == TAMANHO_ID) {
+        bufferID[TAMANHO_ID] = '\0'; // Finaliza a string C
+
+        // Converte de string ("00000000000000000042") para número inteiro (42)
+        uint64_t userID = strtoull(bufferID, NULL, 10);
+
+        // Envia pela segunda porta serial (USART2)
+        ////////Serial2.println((unsigned long)userID);
+        Serial2.print('0');
+        Serial2.print(SENHA);
+        delay(2000);
+        //Serial2.println(userID);
+
+        // Exibe no Monitor Serial USB para conferência
+        Serial.print("ID Recebido (Raw): ");
+        Serial.print(bufferID);
+        Serial.print(" | ID Limpo: ");
+        Serial.println((unsigned long)userID);
+
+        Serial.print("SENHA ENVIADA: "); 
+        // Reseta o índice para o próximo reconhecimento
+        indice = 0;
+      }
+    } else {
+      // Se chegou algum byte inválido/ruído na linha, reseta o sincronismo
+      indice = 0;
+    }
+  }
 }
