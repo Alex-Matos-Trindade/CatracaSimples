@@ -2,13 +2,15 @@
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 
-#define SOLENOIDE PC13
-#define SENSOR_1 PB0
-#define SENSOR_2 PB1
+#define SOLENOIDE PA5
+#define SENSOR_1 PB1
+#define SENSOR_2 PB2
 
-#define GIRO_HORARIO PA7
-#define GIRO_ANTI_HORARIO PA6
-#define GIRO_DESEMPATE PA5
+#define GIRO_HORARIO PB4
+#define GIRO_ANTI_HORARIO PB5
+#define GIRO_DESEMPATE PB3
+
+#define BUZZER PB0
 
 #define DE_RE PA4
 
@@ -30,10 +32,10 @@ public:
 
   void inicializar()
   {
-    pinMode(m_solenoide, OUTPUT_OPENDRAIN);
+    pinMode(m_solenoide, OUTPUT);
     pinMode(m_sensor1, INPUT_PULLUP);
     pinMode(m_sensor2, INPUT_PULLUP);
-    digitalWrite(m_solenoide, HIGH);
+    digitalWrite(m_solenoide, LOW);
   }
 
   void setSolenoide(PinStatus s) { return digitalWrite(m_solenoide, s); }
@@ -55,15 +57,20 @@ private:
   uint8_t m_indiceBuffer{};
   bool m_descarta{};
   unsigned long m_tempoUltimoBytePC{}; // Registra o tempo do último byte que passou pelo cabo
+  uint8_t m_buzzer{};
 
 public:
   SerialPc()
-      : m_indiceBuffer{0}, m_descarta{false}, m_tempoUltimoBytePC{0} {}
+      : m_indiceBuffer{0}, m_descarta{false}, m_tempoUltimoBytePC{0}, m_buzzer{BUZZER} {}
 
   void inicializar()
   {
     Serial2.begin(9600);
+    pinMode(m_buzzer, OUTPUT);
+    digitalWrite(m_buzzer, LOW);
   }
+
+  void setBuzzer(PinStatus s) { return digitalWrite(m_buzzer, s); }
 
   void separaDadosEdecide(char delimitador)
   {
@@ -94,19 +101,21 @@ public:
     unsigned long tempoMsgPresa{millis()};
     if (delimitador == 'I')
     {
+      setBuzzer(HIGH);
       setFlagTrava(false);
-      while (digitalRead(SENSOR_1) && digitalRead(SENSOR_2) && millis() - tempoMsgPresa < 10000)
+      while (!digitalRead(SENSOR_1) && !digitalRead(SENSOR_2) && millis() - tempoMsgPresa < 10000)
         ;
       loopSensores();
+      setBuzzer(LOW);
       escreveDisplay(msgPadraoL1, msgPadraoL2);
       setFlagTrava(true);
     }
     else
     {
-      while (digitalRead(SENSOR_1) && digitalRead(SENSOR_2) && millis() - tempoMsgPresa < 5000)
+      while (!digitalRead(SENSOR_1) && !digitalRead(SENSOR_2) && millis() - tempoMsgPresa < 5000)
         ;
-      if (millis() - tempoMsgPresa < 5000)
-        digitalWrite(SOLENOIDE, LOW);
+      if (millis() - tempoMsgPresa < 4900)
+        digitalWrite(SOLENOIDE, HIGH);
       loopSensores();
       escreveDisplay(msgPadraoL1, msgPadraoL2);
     }
@@ -244,7 +253,7 @@ private:
 
 public:
   ConfigGiro(uint8_t horario, uint8_t antiHorario, uint8_t desempate)
-      : m_horario{static_cast<uint8_t>(digitalRead(horario))}, m_antiHorario{static_cast<uint8_t>(digitalRead(antiHorario))}, m_desempate{static_cast<uint8_t>(digitalRead(desempate))}
+      : m_horario{horario}, m_antiHorario{antiHorario}, m_desempate{desempate}
   {
   }
 
@@ -255,9 +264,9 @@ public:
     pinMode(m_desempate, INPUT);
   }
 
-  uint8_t getHorario() { return m_horario; }
-  uint8_t getAntiHorario() { return m_antiHorario; }
-  uint8_t getGiroDesempate() { return m_desempate; }
+  PinStatus getHorario() { return  digitalRead(m_horario); }
+  PinStatus getAntiHorario() { return digitalRead(m_antiHorario); }
+  PinStatus getGiroDesempate() { return digitalRead(m_desempate); }
 };
 
 LiquidCrystal_I2C lcd(0x27, 16, 2); // Inicializa o display LCD no endereço 0x27
@@ -291,9 +300,9 @@ void setup()
 // Aciona o solenoide enquanto sensor estiver cortado
 void loopSensores()
 {
-  while (sensorStatus.getSensor1() == LOW || sensorStatus.getSensor2() == LOW)
+  while (sensorStatus.getSensor1() == HIGH || sensorStatus.getSensor2() == HIGH)
     ;
-  sensorStatus.setSolenoide(HIGH);
+  sensorStatus.setSolenoide(LOW);
 }
 
 void escreveDisplay(const char *linha1, const char *linha2)
@@ -308,51 +317,32 @@ void escreveDisplay(const char *linha1, const char *linha2)
 void leSensor(uint8_t leitura1, uint8_t leitura2)
 {
   // Grava a configuração do giro
-  static uint8_t giroHorario{conf.getHorario()};
-  static uint8_t giroAntiHorario{conf.getAntiHorario()};
-  static uint8_t giroDesempate{conf.getGiroDesempate()};
-  static uint8_t trava{sensorStatus.getFlagTrava()};
+  static PinStatus giroHorario{conf.getHorario()};
+  static PinStatus giroAntiHorario{conf.getAntiHorario()};
+  //static PinStatus giroDesempate{conf.getGiroDesempate()};
+  static bool trava{sensorStatus.getFlagTrava()};
 
   ////////////////// SENDOR 1 ////////////////////////
-  if (!leitura1)
+  if (leitura1)
   {
     if (giroHorario && giroAntiHorario)
     {
       if (trava)
       {
-        sensorStatus.setSolenoide(LOW);
+        sensorStatus.setSolenoide(HIGH);
         escreveDisplay(" ACESSO NEGADO", "");
-      }
-      else if (giroDesempate)
-      {
-        escreveDisplay("    Entrando", "");
-      }
-      else
-      {
-        escreveDisplay("     Saindo", "");
       }
     }
     else if (!giroHorario && !giroAntiHorario)
     {
-      if (giroDesempate)
-      {
-        escreveDisplay("SEMPRE LIBERADO", "    Entrando");
-      }
-      else
-      {
-        escreveDisplay("SEMPRE LIBERADO", "     Saindo");
-      }
+        escreveDisplay("SEMPRE LIBERADO", "");
     }
     else if (giroHorario)
     {
       if (trava)
       {
-        sensorStatus.setSolenoide(LOW);
+        sensorStatus.setSolenoide(HIGH);
         escreveDisplay(" ACESSO NEGADO", "");
-      }
-      else
-      {
-        escreveDisplay("    Entrando", "");
       }
     }
     else
@@ -365,45 +355,26 @@ void leSensor(uint8_t leitura1, uint8_t leitura2)
   }
 
   ////////////////// SENDOR 2 ////////////////////////
-  if (!leitura2)
+  if (leitura2)
   {
     if (giroAntiHorario && giroHorario)
     {
       if (trava)
       {
-        sensorStatus.setSolenoide(LOW);
+        sensorStatus.setSolenoide(HIGH);
         escreveDisplay(" ACESSO NEGADO", "");
-      }
-      else if (!giroDesempate)
-      {
-        escreveDisplay("    Entrando", "");
-      }
-      else
-      {
-        escreveDisplay("     Saindo", "");
       }
     }
     else if (!giroAntiHorario && !giroHorario)
     {
-      if (!giroDesempate)
-      {
-        escreveDisplay("SEMPRE LIBERADO", "    Entrando");
-      }
-      else
-      {
-        escreveDisplay("SEMPRE LIBERADO", "     Saindo");
-      }
+        escreveDisplay("SEMPRE LIBERADO", "");
     }
     else if (giroAntiHorario)
     {
       if (trava)
       {
-        sensorStatus.setSolenoide(LOW);
+        sensorStatus.setSolenoide(HIGH);
         escreveDisplay(" ACESSO NEGADO", "");
-      }
-      else
-      {
-        escreveDisplay("    Entrando", "");
       }
     }
     else
